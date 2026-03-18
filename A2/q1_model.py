@@ -7,9 +7,23 @@ class CodeModel:
         Keyword arguments:
         labels -- a set of strings, each string is one SQL query
         training_data -- a list, each item is a tuple containing a question and an SQL query
+
+        ('What are all the courses ?', 'SELECT name FROM course ;'),
+		('What are all the course codes ?', 'SELECT code FROM course ;')
         """
-        # TODO
-        pass
+        
+        self.labels = labels
+
+        weights = {}
+        for item in training_data:
+            question = item[0]
+
+            for word in question.split():
+                for sql in self.labels:
+                    weights[(word, sql)] = 0
+        
+        self.weights = weights
+        
     
     def get_features(self, question, label):
         """Produce a list of features for a specific question and label.
@@ -18,9 +32,13 @@ class CodeModel:
         question -- a string, an English question
         label -- a string, an SQL query
         """
-        # TODO
-        return features
 
+        features = []
+        for word in question.split():
+            features.append((word, label))
+        
+        return features
+        
     def get_score(self, question, label):
         """Calculate the model's score for a question, label pair.
         
@@ -28,8 +46,15 @@ class CodeModel:
         question -- a string, an English question
         label -- a string, an SQL query
         """
-        # TODO
-        return score
+
+        features = self.get_features(question, label)
+
+        sum = 0
+        for feature in features:
+            if feature in self.weights:
+                sum += self.weights[feature]
+        
+        return sum
 
     def update(self, question, label, change):
         """Modify the model.
@@ -40,5 +65,15 @@ class CodeModel:
         label -- a string, an SQL query
         change -- an integer, how much to change the weights
         """
-        # TODO
-        return
+        features = self.get_features(question, label)
+
+        for feature in features:
+            if feature in self.weights:
+                self.weights[feature] += change
+
+if __name__ == '__main__':
+    codeModel = CodeModel('Please list courses', [
+        ('What are all the courses ?', 'SELECT name FROM course ;'),
+		('What are all the course codes ?', 'SELECT code FROM course ;')
+        ])
+    

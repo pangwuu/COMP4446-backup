@@ -1,0 +1,108 @@
+import time
+import pytorch as torch
+
+from torch.utils.data import DataLoader
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+def collate_batch(batch):
+    label_list, text_list, offsets = [], [], [0]
+    for _text, _label in batch:
+        label_list.append(label_pipeline(_label))
+        processed_text = torch.tensor(text_pipeline(_text), dtype=torch.int64)
+        text_list.append(processed_text)
+        offsets.append(processed_text.size(0))
+    label_list = torch.tensor(label_list, dtype=torch.int64)
+    offsets = torch.tensor(offsets[:-1]).cumsum(dim=0)
+    text_list = torch.cat(text_list)
+    return text_list.to(device), label_list.to(device), offsets.to(device)
+
+train_iter = CustomTextDataset("mod-train.jsonl")
+train_dataloader = DataLoader(
+    train_iter, batch_size=8, shuffle=False, collate_fn=collate_batch
+)
+test_iter = CustomTextDataset("mod-test.jsonl")
+test_dataloader = DataLoader(
+    test_iter, batch_size=8, shuffle=False, collate_fn=collate_batch
+)
+
+def train_loop(dataloader, epoch, loss_function, optimizer, model):
+    model.train()
+    total_acc, total_count = 0, 0
+    log_interval = 500
+    start_time = time.time()
+
+    for idx, (text, label, offsets) in enumerate(dataloader):
+        optimizer.zero_grad()
+        predicted_label = model(text, offsets)
+        loss = loss_function(predicted_label, label)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 0.1)
+        optimizer.step()
+        total_acc += (predicted_label.argmax(1) == label).sum().item()
+        total_count += label.size(0)
+        if idx % log_interval == 0 and idx > 0:
+            elapsed = time.time() - start_time
+            print(
+                "| epoch {:3d} | {:5d}/{:5d} batches "
+                "| accuracy {:8.3f}".format(
+                    epoch, idx, len(dataloader), total_acc / total_count
+                )
+            )
+            total_acc, total_count = 0, 0
+            start_time = time.time()
+
+
+def test_loop(dataloader, loss_function, model):
+    model.eval()
+    total_acc, total_count = 0, 0
+
+    with torch.no_grad():
+        for idx, (text, label, offsets) in enumerate(dataloader):
+            predicted_label = model(text, offsets)
+            loss = loss_function(predicted_label, label)
+            total_acc += (predicted_label.argmax(1) == label).sum().item()
+            total_count += label.size(0)
+    return total_acc / total_count
+
+# Hyperparameters
+learning_rate = 5
+batch_size = 64
+epochs = 5
+
+loss_function = torch.nn.CrossEntropyLoss()
+optimizer = torch.optim.SGD(model.parameters(), lr=learning_rate)
+scheduler = torch.optim.lr_scheduler.StepLR(optimizer, 1.0, gamma=0.1)
+total_accu = None
+
+train_dataset = CustomTextDataset("mod-train.jsonl")
+valid_dataset = CustomTextDataset("mod-validation.jsonl")
+test_dataset = CustomTextDataset("mod-test.jsonl")
+num_train = len(train_dataset)
+
+train_dataloader = DataLoader(
+    train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_batch
+)
+valid_dataloader = DataLoader(
+    valid_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_batch
+)
+test_dataloader = DataLoader(
+    test_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_batch
+)
+
+for epoch in range(1, epochs + 1):
+    epoch_start_time = time.time()
+    train_loop(train_dataloader, epoch, loss_function, optimizer, model)
+    accu_val = test_loop(valid_dataloader, loss_function, model)
+    if total_accu is not None and total_accu > accu_val:
+        scheduler.step()
+    else:
+        total_accu = accu_val
+    print("-" * 59)
+    print(
+        "| end of epoch {:3d} | time: {:5.2f}s | "
+        "valid accuracy {:8.3f} ".format(
+            epoch, time.time() - epoch_start_time, accu_val
+        )
+    )
+    print("-" * 59)
